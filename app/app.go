@@ -49,6 +49,10 @@ func (app *App) setup() {
 	}
 
 	servicesWrapper := services.InitServices(config, repos)
+	// Not fatal: until it succeeds, services fall back to their env keys (the token route answers 404).
+	if err := servicesWrapper.Integrations.MigrateLegacyTokens(ctx); err != nil {
+		log.Printf("move legacy integration tokens: %v", err)
+	}
 
 	app.Config = config
 	app.Repos = repos

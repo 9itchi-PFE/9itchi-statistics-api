@@ -33,6 +33,9 @@ func initializeRoutes(r *gin.Engine, services *services.Services) {
 		adminGroup.GET("/admin/statistics/revenue", handlers.Revenue(services.Statistics))
 		adminGroup.GET("/admin/integrations", handlers.ListIntegrations(services.Integrations))
 		adminGroup.PUT("/admin/integrations/:provider", handlers.UpdateIntegration(services.Integrations))
+		adminGroup.POST("/admin/integrations/:provider/keys", handlers.CreateIntegrationKey(services.Integrations))
+		adminGroup.PATCH("/admin/integrations/:provider/keys/:id", handlers.UpdateIntegrationKey(services.Integrations))
+		adminGroup.DELETE("/admin/integrations/:provider/keys/:id", handlers.DeleteIntegrationKey(services.Integrations))
 	}
 
 	internalGroup := r.Group("/")
