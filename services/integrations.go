@@ -590,9 +590,11 @@ func (s *integrationService) Token(ctx context.Context, provider string) (*api.T
 		if !k.Enabled {
 			continue
 		}
+		// One unreadable row must not take the other keys down with it: skip it, the admin can re-add it.
 		token, err := utils.Open(s.config, k.TokenEnc)
 		if err != nil {
-			return nil, internalError("open integration key", err)
+			utils.Logger.Error("open integration key failed", zap.String("provider", provider), zap.String("hint", k.TokenHint), zap.Error(err))
+			continue
 		}
 		tokens = append(tokens, token)
 	}
