@@ -233,10 +233,6 @@ func (s *integrationService) providerKeys(provider string, admin []db.Integratio
 	for _, u := range usage {
 		usedOf[u.Fingerprint] = u.Used
 	}
-	hasEnabled := false
-	for _, k := range admin {
-		hasEnabled = hasEnabled || k.Enabled
-	}
 	out := []api.IntegrationKey{}
 	var plains []string
 	seen := map[string]bool{}
@@ -256,14 +252,14 @@ func (s *integrationService) providerKeys(provider string, admin []db.Integratio
 		})
 		plains = append(plains, plain)
 	}
-	// Env keys only serve while no admin key is enabled (services read the admin keys first).
+	// Env keys always serve: the services pool them with the enabled admin keys and round robin over all of them.
 	addEnv := func(fp, hint, plain string) {
 		if seen[fp] {
 			return
 		}
 		seen[fp] = true
 		out = append(out, api.IntegrationKey{
-			ID: envKeyPrefix + fp, Hint: hint, Source: SourceEnv, Enabled: true, Used: usedOf[fp], Active: !hasEnabled,
+			ID: envKeyPrefix + fp, Hint: hint, Source: SourceEnv, Enabled: true, Used: usedOf[fp], Active: true,
 		})
 		plains = append(plains, plain)
 	}
