@@ -20,8 +20,8 @@ type AppConfig struct {
 	// InternalAPIKeyRequired (env INTERNAL_API_KEY_REQUIRED, default true); false = log and allow.
 	InternalAPIKeyRequired bool
 	RabbitMQURL            string
-	// ProviderKeys are the env API keys used to read a provider's live balance (HUNTER_API_KEY, APOLLO_API_KEY);
-	// a token set by an admin wins. Never log them.
+	// ProviderKeys are the env API keys of every provider (the same variables the services read, comma lists allowed):
+	// listed as server keys on Crédits, and used to read the live balance where a fetcher exists. Never log them.
 	ProviderKeys map[string]string
 }
 
@@ -39,8 +39,16 @@ func LoadConfig() AppConfig {
 		InternalAPIKeyRequired: getBoolWithDefault("INTERNAL_API_KEY_REQUIRED", true),
 		RabbitMQURL:            getStringWithDefault("RABBITMQ_URL", ""),
 		ProviderKeys: map[string]string{
-			"hunter": getStringWithDefault("HUNTER_API_KEY", ""),
-			"apollo": getStringWithDefault("APOLLO_API_KEY", ""),
+			"gemini":      getStringWithDefault("GEMINI_API_KEY", ""),
+			"openai":      getStringWithDefault("OPENAI_API_KEY", ""),
+			"llamaindex":  getStringWithDefault("LLAMA_CLOUD_API_KEY", ""),
+			"hunter":      getStringWithDefault("HUNTER_API_KEY", ""),
+			"apollo":      getStringWithDefault("APOLLO_API_KEY", ""),
+			"quickenrich": getStringWithDefault("QUICK_ENRICH_KEY", ""),
+			"adzuna":      getStringWithDefault("ADZUNA_APP_KEY", ""),
+			"jsearch":     getStringWithDefault("JSEARCH_API_KEY", ""),
+			"theirstack":  getStringWithDefault("THEIRSTACK_API_KEY", ""),
+			"careerjet":   getStringWithDefault("CAREERJET_API_KEY", ""),
 		},
 	}
 }

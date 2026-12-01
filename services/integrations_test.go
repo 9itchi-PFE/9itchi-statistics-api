@@ -216,8 +216,8 @@ func TestRecordUsageAddsPerKey(t *testing.T) {
 	require.Equal(t, int64(18), hunter.Used)
 	require.Equal(t, []api.IntegrationKey{
 		{ID: admin.ID, Hint: "••••-key", Source: SourceAdmin, Enabled: true, Used: 5, Active: true},
-		// Seen only in reports: an env key of a service, inactive while an admin key is enabled.
-		{ID: "env-" + envFP, Hint: "••••ey-2", Source: SourceEnv, Enabled: true, Used: 5, Active: false},
+		// Seen only in reports: an env key of a service, pooled with the admin keys.
+		{ID: "env-" + envFP, Hint: "••••ey-2", Source: SourceEnv, Enabled: true, Used: 5, Active: true},
 	}, hunter.Keys)
 }
 
@@ -306,7 +306,7 @@ func TestIntegrationsListAddsLiveBalancePerKey(t *testing.T) {
 	require.Nil(t, apiErr)
 	require.Len(t, asked(), 2)
 
-	// An admin key shadows the env keys (still shown, inactive) and drops the provider's cache.
+	// An admin key joins the env keys (all active, all summed) and drops the provider's cache.
 	_, apiErr = svc.CreateKey(ctx, "hunter", api.CreateKeyRequest{Token: "admin-hunter-key-3"})
 	require.Nil(t, apiErr)
 	list, apiErr = svc.List(ctx)
@@ -314,9 +314,9 @@ func TestIntegrationsListAddsLiveBalancePerKey(t *testing.T) {
 	hunter = byProvider(list)["hunter"]
 	require.Len(t, hunter.Keys, 3)
 	require.True(t, hunter.Keys[0].Active)
-	require.False(t, hunter.Keys[1].Active)
-	require.NotNil(t, hunter.Keys[1].Balance, "an inactive env key still shows its balance")
-	require.Equal(t, &api.Balance{Left: 90, Limit: 100, ResetsOn: ""}, hunter.Balance, "inactive keys are not summed")
+	require.True(t, hunter.Keys[1].Active)
+	require.NotNil(t, hunter.Keys[1].Balance)
+	require.Equal(t, &api.Balance{Left: 140, Limit: 200, ResetsOn: "2026-12-02"}, hunter.Balance, "every key summed")
 	require.Len(t, asked(), 5)
 
 	// A provider failure is no balance, not an error, and is retried after the TTL.
