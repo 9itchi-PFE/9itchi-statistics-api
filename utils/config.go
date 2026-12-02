@@ -41,6 +41,7 @@ func LoadConfig() AppConfig {
 		ProviderKeys: map[string]string{
 			"gemini":      getStringWithDefault("GEMINI_API_KEY", ""),
 			"openai":      getStringWithDefault("OPENAI_API_KEY", ""),
+			"groq":        getStringWithDefault("GROQ_API_KEY", ""),
 			"llamaindex":  getStringWithDefault("LLAMA_CLOUD_API_KEY", ""),
 			"hunter":      getStringWithDefault("HUNTER_API_KEY", ""),
 			"apollo":      getStringWithDefault("APOLLO_API_KEY", ""),
