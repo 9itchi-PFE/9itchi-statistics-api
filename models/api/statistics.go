@@ -38,6 +38,7 @@ type PaymentDay struct {
 	Day       string `json:"day"`
 	Completed int64  `json:"completed"`
 	Failed    int64  `json:"failed"`
+	Abandoned int64  `json:"abandoned"`
 }
 
 type PaymentStageCount struct {
@@ -50,13 +51,20 @@ type PaymentReasonCount struct {
 	Count  int64  `json:"count"`
 }
 
+type PaymentCodeCount struct {
+	Code  string `json:"code"`
+	Count int64  `json:"count"`
+}
+
 type PaymentsResponse struct {
 	From        string               `json:"from"`
 	To          string               `json:"to"`
 	Completed   int64                `json:"completed"`
 	Failed      int64                `json:"failed"`
+	Abandoned   int64                `json:"abandoned"`
 	SuccessRate *float64             `json:"success_rate"`
 	Days        []PaymentDay         `json:"days"`
 	ByStage     []PaymentStageCount  `json:"by_stage"`
 	ByReason    []PaymentReasonCount `json:"by_reason"`
+	ByCode      []PaymentCodeCount   `json:"by_code"`
 }

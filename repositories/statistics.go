@@ -17,9 +17,9 @@ type StatisticsRepository interface {
 	List(ctx context.Context, from, to time.Time) ([]db.Metric, error)
 	// Claim records that an event was counted: false when its id was already there (a second delivery).
 	Claim(ctx context.Context, eventID string) (bool, error)
-	// AddFailure counts one failed payment of a day under its stage and reason.
-	AddFailure(ctx context.Context, day time.Time, stage, reason string) error
-	// Failures sums the failed payments of the days by stage and reason.
+	// AddFailure counts one failed payment of a day under its stage, reason and decline code ("" = none).
+	AddFailure(ctx context.Context, day time.Time, stage, reason, code string) error
+	// Failures sums the failed payments of the days by stage, reason and code.
 	Failures(ctx context.Context, from, to time.Time) ([]db.PaymentFailure, error)
 }
 
@@ -74,14 +74,14 @@ func (r *statisticsRepository) Claim(ctx context.Context, eventID string) (bool,
 	return tag.RowsAffected() == 1, nil
 }
 
-func (r *statisticsRepository) AddFailure(ctx context.Context, day time.Time, stage, reason string) error {
+func (r *statisticsRepository) AddFailure(ctx context.Context, day time.Time, stage, reason, code string) error {
 	ctx, cancel := QueryTimeout(ctx)
 	defer cancel()
 	_, err := r.store.Conn(ctx).Exec(ctx, `
-		INSERT INTO payment_failures (day, stage, reason, count)
-		VALUES ($1::date, $2, $3, 1)
-		ON CONFLICT (day, stage, reason) DO UPDATE SET count = payment_failures.count + 1`,
-		day.UTC().Format(time.DateOnly), stage, reason)
+		INSERT INTO payment_failures (day, stage, reason, code, count)
+		VALUES ($1::date, $2, $3, $4, 1)
+		ON CONFLICT (day, stage, reason, code) DO UPDATE SET count = payment_failures.count + 1`,
+		day.UTC().Format(time.DateOnly), stage, reason, code)
 	return MapError(err)
 }
 
@@ -89,10 +89,10 @@ func (r *statisticsRepository) Failures(ctx context.Context, from, to time.Time)
 	ctx, cancel := QueryTimeout(ctx)
 	defer cancel()
 	rows, err := r.store.Conn(ctx).Query(ctx, `
-		SELECT stage, reason, sum(count)::bigint AS count FROM payment_failures
+		SELECT stage, reason, code, sum(count)::bigint AS count FROM payment_failures
 		WHERE day >= $1::date AND day <= $2::date
-		GROUP BY stage, reason
-		ORDER BY stage, reason`, from.UTC().Format(time.DateOnly), to.UTC().Format(time.DateOnly))
+		GROUP BY stage, reason, code
+		ORDER BY stage, reason, code`, from.UTC().Format(time.DateOnly), to.UTC().Format(time.DateOnly))
 	if err != nil {
 		return nil, MapError(err)
 	}

@@ -13,5 +13,6 @@ type Metric struct {
 type PaymentFailure struct {
 	Stage  string `db:"stage"`
 	Reason string `db:"reason"`
+	Code   string `db:"code"`
 	Count  int64  `db:"count"`
 }
