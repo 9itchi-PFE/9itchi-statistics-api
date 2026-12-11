@@ -11,6 +11,9 @@ type StatisticsRepository struct {
 	IncrementFunc func(context.Context, string, time.Time) (*db.Metric, error)
 	AddFunc       func(context.Context, string, time.Time, int64) (*db.Metric, error)
 	ListFunc      func(context.Context, time.Time, time.Time) ([]db.Metric, error)
+	// AddFailureFunc and FailuresFunc default to doing nothing / no rows.
+	AddFailureFunc func(context.Context, time.Time, string, string) error
+	FailuresFunc   func(context.Context, time.Time, time.Time) ([]db.PaymentFailure, error)
 	// Claimed are the event ids already counted; ClaimErr fails every claim.
 	Claimed  map[string]bool
 	ClaimErr error
@@ -43,4 +46,18 @@ func (m *StatisticsRepository) Add(ctx context.Context, name string, day time.Ti
 		return &db.Metric{Name: name, Day: day, Value: amount}, nil
 	}
 	return m.AddFunc(ctx, name, day, amount)
+}
+
+func (m *StatisticsRepository) AddFailure(ctx context.Context, day time.Time, stage, reason string) error {
+	if m.AddFailureFunc == nil {
+		return nil
+	}
+	return m.AddFailureFunc(ctx, day, stage, reason)
+}
+
+func (m *StatisticsRepository) Failures(ctx context.Context, from, to time.Time) ([]db.PaymentFailure, error) {
+	if m.FailuresFunc == nil {
+		return nil, nil
+	}
+	return m.FailuresFunc(ctx, from, to)
 }

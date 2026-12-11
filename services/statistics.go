@@ -28,6 +28,7 @@ const (
 	metricJobsMatched         = "jobs_matched"
 	metricSubscriptionCreated = "subscription_created"
 	metricPaymentCompleted    = "payment_completed"
+	metricPaymentFailed       = "payment_failed"
 	// Students who did it for the first time that day: their first CV, what they look for, their first application.
 	metricFirstCV          = "first_cv"
 	metricFirstPreferences = "first_preferences"
@@ -49,6 +50,7 @@ type StatisticsService interface {
 	Emails(ctx context.Context, q api.DateRangeQuery) (*api.DashboardResponse, *models.ApiError)
 	Subscriptions(ctx context.Context, q api.DateRangeQuery) (*api.DashboardResponse, *models.ApiError)
 	Revenue(ctx context.Context, q api.DateRangeQuery) (*api.DashboardResponse, *models.ApiError)
+	Payments(ctx context.Context, q api.DateRangeQuery) (*api.PaymentsResponse, *models.ApiError)
 }
 
 type statisticsService struct {
@@ -79,6 +81,7 @@ func NewStatisticsService(repo repositories.StatisticsRepository, opts ...Option
 		core.EventJobsMatched:           s.incrementer(metricJobsMatched),
 		core.EventSubscriptionCreated:   s.incrementer(metricSubscriptionCreated),
 		core.EventPaymentCompleted:      s.incrementer(metricPaymentCompleted),
+		core.EventPaymentFailed:         s.failureRecorder(unknownLabel, unknownLabel),
 		core.EventCVFirstImported:       s.incrementer(metricFirstCV),
 		core.EventPreferencesFirstSaved: s.incrementer(metricFirstPreferences),
 		core.EventApplicationFirstSent:  s.incrementer(metricFirstApplication),
@@ -91,6 +94,35 @@ func (s *statisticsService) incrementer(name string) eventRecorder {
 	return func(ctx context.Context, at time.Time) (*db.Metric, error) {
 		return s.repo.Increment(ctx, name, at)
 	}
+}
+
+// failureRecorder counts a failed payment: the day's metric and its stage/reason row, together.
+func (s *statisticsService) failureRecorder(stage, reason string) eventRecorder {
+	return func(ctx context.Context, at time.Time) (*db.Metric, error) {
+		metric, err := s.repo.Increment(ctx, metricPaymentFailed, at)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.repo.AddFailure(ctx, at, stage, reason); err != nil {
+			return nil, err
+		}
+		return metric, nil
+	}
+}
+
+const unknownLabel = "unknown"
+
+var (
+	failureStages  = map[string]bool{"checkout_error": true, "return_failed": true, "pending_timeout": true}
+	failureReasons = map[string]bool{"provider_unavailable": true, "provider_error": true, "declined": true, "abandoned": true}
+)
+
+// failureLabel keeps a stage or reason from an event only when it is a known one: nothing else is stored.
+func failureLabel(v any, known map[string]bool) string {
+	if s, _ := v.(string); known[s] {
+		return s
+	}
+	return unknownLabel
 }
 
 func (s *statisticsService) RecordEvent(ctx context.Context, req api.EventRequest) (*api.EventResponse, *models.ApiError) {
@@ -143,6 +175,16 @@ func (s *statisticsService) consume(ctx context.Context, event string, payload m
 			return errors.New("invalid event timestamp")
 		}
 	}
+	// A failed payment carries its stage and reason; the generic route only knows it failed.
+	if event == core.EventPaymentFailed {
+		at := time.Now().UTC()
+		if req.TS != nil {
+			at = req.TS.UTC()
+		}
+		record := s.failureRecorder(failureLabel(payload["stage"], failureStages), failureLabel(payload["reason"], failureReasons))
+		_, err := record(ctx, at)
+		return err
+	}
 	_, apiErr := s.RecordEvent(ctx, req)
 	if apiErr != nil {
 		return apiErr.Error
@@ -193,6 +235,67 @@ func (s *statisticsService) Subscriptions(ctx context.Context, q api.DateRangeQu
 
 func (s *statisticsService) Revenue(ctx context.Context, q api.DateRangeQuery) (*api.DashboardResponse, *models.ApiError) {
 	return s.dashboard(ctx, q, []string{metricPaymentCompleted, metricRevenueMillimes})
+}
+
+func (s *statisticsService) Payments(ctx context.Context, q api.DateRangeQuery) (*api.PaymentsResponse, *models.ApiError) {
+	from, to, err := parseRange(q)
+	if err != nil {
+		return nil, badRequest(err.Error())
+	}
+	rows, err := s.repo.List(ctx, from, to)
+	if err != nil {
+		return nil, internalError("list metrics", err)
+	}
+	failures, err := s.repo.Failures(ctx, from, to)
+	if err != nil {
+		return nil, internalError("list payment failures", err)
+	}
+	completed, failed := map[string]int64{}, map[string]int64{}
+	for _, row := range rows {
+		switch row.Name {
+		case metricPaymentCompleted:
+			completed[row.Day.Format(time.DateOnly)] = row.Value
+		case metricPaymentFailed:
+			failed[row.Day.Format(time.DateOnly)] = row.Value
+		}
+	}
+	result := &api.PaymentsResponse{
+		From:     from.Format(time.DateOnly),
+		To:       to.Format(time.DateOnly),
+		Days:     make([]api.PaymentDay, 0, int(to.Sub(from).Hours()/24)+1),
+		ByStage:  []api.PaymentStageCount{},
+		ByReason: []api.PaymentReasonCount{},
+	}
+	for day := from; !day.After(to); day = day.AddDate(0, 0, 1) {
+		date := day.Format(time.DateOnly)
+		result.Completed += completed[date]
+		result.Failed += failed[date]
+		result.Days = append(result.Days, api.PaymentDay{Day: date, Completed: completed[date], Failed: failed[date]})
+	}
+	if total := result.Completed + result.Failed; total > 0 {
+		rate := float64(result.Completed) / float64(total)
+		result.SuccessRate = &rate
+	}
+	stages, reasons := map[string]int64{}, map[string]int64{}
+	for _, f := range failures {
+		stages[f.Stage] += f.Count
+		reasons[f.Reason] += f.Count
+	}
+	for stage, n := range stages {
+		result.ByStage = append(result.ByStage, api.PaymentStageCount{Stage: stage, Count: n})
+	}
+	for reason, n := range reasons {
+		result.ByReason = append(result.ByReason, api.PaymentReasonCount{Reason: reason, Count: n})
+	}
+	sort.Slice(result.ByStage, func(i, j int) bool {
+		a, b := result.ByStage[i], result.ByStage[j]
+		return a.Count > b.Count || (a.Count == b.Count && a.Stage < b.Stage)
+	})
+	sort.Slice(result.ByReason, func(i, j int) bool {
+		a, b := result.ByReason[i], result.ByReason[j]
+		return a.Count > b.Count || (a.Count == b.Count && a.Reason < b.Reason)
+	})
+	return result, nil
 }
 
 func (s *statisticsService) dashboard(ctx context.Context, q api.DateRangeQuery, names []string) (*api.DashboardResponse, *models.ApiError) {
@@ -270,6 +373,7 @@ func allMetricNames() []string {
 		metricJobsMatched,
 		metricSubscriptionCreated,
 		metricPaymentCompleted,
+		metricPaymentFailed,
 		metricRevenueMillimes,
 		metricFirstCV,
 		metricFirstPreferences,

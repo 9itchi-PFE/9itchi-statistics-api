@@ -82,3 +82,36 @@ func TestClaimCountsAnEventOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, fresh)
 }
+
+func TestPaymentFailuresCountPerDayStageReason(t *testing.T) {
+	repo := NewStatisticsRepository(newTestStore(t))
+	ctx := context.Background()
+	d1 := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	d2 := d1.AddDate(0, 0, 1)
+	for _, f := range []struct {
+		day           time.Time
+		stage, reason string
+	}{
+		{d1, "checkout_error", "provider_unavailable"},
+		{d1, "checkout_error", "provider_unavailable"},
+		{d2, "checkout_error", "provider_unavailable"},
+		{d2, "return_failed", "declined"},
+	} {
+		require.NoError(t, repo.AddFailure(ctx, f.day, f.stage, f.reason))
+	}
+
+	all, err := repo.Failures(ctx, d1, d2)
+	require.NoError(t, err)
+	require.Len(t, all, 2)
+	require.Equal(t, "checkout_error", all[0].Stage)
+	require.Equal(t, int64(3), all[0].Count)
+	require.Equal(t, int64(1), all[1].Count)
+
+	one, err := repo.Failures(ctx, d2, d2)
+	require.NoError(t, err)
+	require.Len(t, one, 2)
+
+	none, err := repo.Failures(ctx, d2.AddDate(0, 0, 5), d2.AddDate(0, 0, 6))
+	require.NoError(t, err)
+	require.Empty(t, none)
+}

@@ -200,3 +200,82 @@ func TestRepliesAreCounted(t *testing.T) {
 	require.Contains(t, CountedEvents, core.EventApplicationReplied)
 	require.Contains(t, allMetricNames(), "replies")
 }
+
+func TestFailedPaymentCountsStageAndReason(t *testing.T) {
+	var counted []string
+	type failure struct{ day, stage, reason string }
+	var failures []failure
+	repo := &mocks.StatisticsRepository{
+		IncrementFunc: func(_ context.Context, name string, day time.Time) (*db.Metric, error) {
+			counted = append(counted, name)
+			return &db.Metric{Name: name, Day: day, Value: 1}, nil
+		},
+		AddFailureFunc: func(_ context.Context, day time.Time, stage, reason string) error {
+			failures = append(failures, failure{day.UTC().Format(time.DateOnly), stage, reason})
+			return nil
+		},
+	}
+	tx := &countingTx{}
+	svc := NewStatisticsService(repo, WithTransactor(tx))
+	ctx := context.Background()
+
+	body := map[string]any{core.EventIDKey: "evt-f1", "user_id": "u-1", "stage": "return_failed", "reason": "declined", "ts": "2026-11-20T10:00:00Z"}
+	require.NoError(t, svc.ConsumeEvent(ctx, core.EventPaymentFailed, body))
+	require.NoError(t, svc.ConsumeEvent(ctx, core.EventPaymentFailed, body), "a replay adds nothing")
+	require.NoError(t, svc.ConsumeEvent(ctx, core.EventPaymentFailed, map[string]any{"stage": "<script>", "reason": 3}))
+	_, apiErr := svc.RecordEvent(ctx, api.EventRequest{Type: core.EventPaymentFailed})
+	require.Nil(t, apiErr)
+
+	require.Equal(t, []string{"payment_failed", "payment_failed", "payment_failed"}, counted)
+	require.Len(t, failures, 3)
+	require.Equal(t, failure{"2026-11-20", "return_failed", "declined"}, failures[0])
+	require.Equal(t, "unknown", failures[1].stage)
+	require.Equal(t, "unknown", failures[1].reason)
+	require.Equal(t, "unknown", failures[2].stage)
+	require.Contains(t, CountedEvents, core.EventPaymentFailed)
+	require.Contains(t, allMetricNames(), "payment_failed")
+
+	repo.AddFailureFunc = func(context.Context, time.Time, string, string) error { return errors.New("db down") }
+	require.Error(t, svc.ConsumeEvent(ctx, core.EventPaymentFailed, map[string]any{}), "asked again by the broker")
+	_, apiErr = svc.RecordEvent(ctx, api.EventRequest{Type: core.EventPaymentFailed})
+	require.Equal(t, http.StatusInternalServerError, apiErr.Code)
+}
+
+func TestPaymentsReportZeroFillsAndRates(t *testing.T) {
+	d := func(s string) time.Time { v, _ := time.Parse(time.DateOnly, s); return v }
+	repo := &mocks.StatisticsRepository{
+		ListFunc: func(context.Context, time.Time, time.Time) ([]db.Metric, error) {
+			return []db.Metric{
+				{Name: "payment_completed", Day: d("2026-01-01"), Value: 3},
+				{Name: "payment_failed", Day: d("2026-01-03"), Value: 1},
+				{Name: "email_sent", Day: d("2026-01-02"), Value: 9},
+			}, nil
+		},
+		FailuresFunc: func(context.Context, time.Time, time.Time) ([]db.PaymentFailure, error) {
+			return []db.PaymentFailure{{Stage: "checkout_error", Reason: "declined", Count: 1}}, nil
+		},
+	}
+	svc := NewStatisticsService(repo)
+	res, apiErr := svc.Payments(context.Background(), api.DateRangeQuery{From: "2026-01-01", To: "2026-01-03"})
+	require.Nil(t, apiErr)
+	require.Equal(t, int64(3), res.Completed)
+	require.Equal(t, int64(1), res.Failed)
+	require.InDelta(t, 0.75, *res.SuccessRate, 1e-9)
+	require.Equal(t, []api.PaymentDay{{Day: "2026-01-01", Completed: 3}, {Day: "2026-01-02"}, {Day: "2026-01-03", Failed: 1}}, res.Days)
+	require.Equal(t, []api.PaymentStageCount{{Stage: "checkout_error", Count: 1}}, res.ByStage)
+	require.Equal(t, []api.PaymentReasonCount{{Reason: "declined", Count: 1}}, res.ByReason)
+
+	repo.ListFunc = func(context.Context, time.Time, time.Time) ([]db.Metric, error) { return nil, nil }
+	repo.FailuresFunc = nil
+	res, apiErr = svc.Payments(context.Background(), api.DateRangeQuery{From: "2026-01-01", To: "2026-01-01"})
+	require.Nil(t, apiErr)
+	require.Nil(t, res.SuccessRate, "no payment, no rate")
+	require.NotNil(t, res.ByStage)
+	require.NotNil(t, res.ByReason)
+
+	_, apiErr = svc.Payments(context.Background(), api.DateRangeQuery{From: "bad"})
+	require.Equal(t, http.StatusBadRequest, apiErr.Code)
+	repo.FailuresFunc = func(context.Context, time.Time, time.Time) ([]db.PaymentFailure, error) { return nil, errors.New("x") }
+	_, apiErr = svc.Payments(context.Background(), api.DateRangeQuery{})
+	require.Equal(t, http.StatusInternalServerError, apiErr.Code)
+}

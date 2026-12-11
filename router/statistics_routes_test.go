@@ -40,3 +40,17 @@ func TestInternalEventRouteRequiresAPIKey(t *testing.T) {
 	r.ServeHTTP(recorder, request)
 	require.Equal(t, http.StatusAccepted, recorder.Code)
 }
+
+func TestPaymentsRouteIsAdminOnly(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	svc := &mocks.StatisticsService{
+		PaymentsFunc: func(context.Context, api.DateRangeQuery) (*api.PaymentsResponse, *models.ApiError) {
+			return &api.PaymentsResponse{}, nil
+		},
+	}
+	r := InitializeRouter(&services.Services{Statistics: svc})
+	request := httptest.NewRequest(http.MethodGet, "/admin/statistics/payments", nil)
+	recorder := httptest.NewRecorder()
+	r.ServeHTTP(recorder, request)
+	require.Equal(t, http.StatusUnauthorized, recorder.Code)
+}

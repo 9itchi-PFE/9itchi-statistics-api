@@ -12,7 +12,7 @@ const EventsQueue = "statistics-api.events"
 // CountedEvents are the events the dashboard counts: the routing keys of the queue.
 var CountedEvents = []string{
 	core.EventUserRegistered, core.EventEmailSent, core.EventEmailFailed, core.EventEmailOpened,
-	core.EventJobsMatched, core.EventSubscriptionCreated, core.EventPaymentCompleted,
+	core.EventJobsMatched, core.EventSubscriptionCreated, core.EventPaymentCompleted, core.EventPaymentFailed,
 	core.EventCVFirstImported, core.EventPreferencesFirstSaved, core.EventApplicationFirstSent,
 	core.EventApplicationReplied,
 }
