@@ -89,7 +89,7 @@ func TestPaymentFailuresCountPerDayStageReason(t *testing.T) {
 	d1 := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
 	d2 := d1.AddDate(0, 0, 1)
 	for _, f := range []struct {
-		day           time.Time
+		day                 time.Time
 		stage, reason, code string
 	}{
 		{d1, "checkout_error", "provider_unavailable", ""},
