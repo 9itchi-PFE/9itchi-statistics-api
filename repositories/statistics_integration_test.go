@@ -90,26 +90,31 @@ func TestPaymentFailuresCountPerDayStageReason(t *testing.T) {
 	d2 := d1.AddDate(0, 0, 1)
 	for _, f := range []struct {
 		day           time.Time
-		stage, reason string
+		stage, reason, code string
 	}{
-		{d1, "checkout_error", "provider_unavailable"},
-		{d1, "checkout_error", "provider_unavailable"},
-		{d2, "checkout_error", "provider_unavailable"},
-		{d2, "return_failed", "declined"},
+		{d1, "checkout_error", "provider_unavailable", ""},
+		{d1, "checkout_error", "provider_unavailable", ""},
+		{d2, "checkout_error", "provider_unavailable", ""},
+		{d2, "return_failed", "declined", "140"},
+		{d2, "return_failed", "declined", "140"},
+		{d2, "return_failed", "declined", "-2"},
 	} {
-		require.NoError(t, repo.AddFailure(ctx, f.day, f.stage, f.reason))
+		require.NoError(t, repo.AddFailure(ctx, f.day, f.stage, f.reason, f.code))
 	}
 
 	all, err := repo.Failures(ctx, d1, d2)
 	require.NoError(t, err)
-	require.Len(t, all, 2)
+	require.Len(t, all, 3, "grouped by stage, reason and code, days summed")
 	require.Equal(t, "checkout_error", all[0].Stage)
 	require.Equal(t, int64(3), all[0].Count)
+	require.Equal(t, "-2", all[1].Code)
 	require.Equal(t, int64(1), all[1].Count)
+	require.Equal(t, "140", all[2].Code)
+	require.Equal(t, int64(2), all[2].Count)
 
 	one, err := repo.Failures(ctx, d2, d2)
 	require.NoError(t, err)
-	require.Len(t, one, 2)
+	require.Len(t, one, 3)
 
 	none, err := repo.Failures(ctx, d2.AddDate(0, 0, 5), d2.AddDate(0, 0, 6))
 	require.NoError(t, err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"regexp"
 	"sort"
 	"time"
 
@@ -29,6 +30,8 @@ const (
 	metricSubscriptionCreated = "subscription_created"
 	metricPaymentCompleted    = "payment_completed"
 	metricPaymentFailed       = "payment_failed"
+	// metricPaymentAbandoned counts payments the student left: not failures, not in the success rate.
+	metricPaymentAbandoned = "payment_abandoned"
 	// Students who did it for the first time that day: their first CV, what they look for, their first application.
 	metricFirstCV          = "first_cv"
 	metricFirstPreferences = "first_preferences"
@@ -81,7 +84,7 @@ func NewStatisticsService(repo repositories.StatisticsRepository, opts ...Option
 		core.EventJobsMatched:           s.incrementer(metricJobsMatched),
 		core.EventSubscriptionCreated:   s.incrementer(metricSubscriptionCreated),
 		core.EventPaymentCompleted:      s.incrementer(metricPaymentCompleted),
-		core.EventPaymentFailed:         s.failureRecorder(unknownLabel, unknownLabel),
+		core.EventPaymentFailed:         s.failureRecorder(unknownLabel, unknownLabel, ""),
 		core.EventCVFirstImported:       s.incrementer(metricFirstCV),
 		core.EventPreferencesFirstSaved: s.incrementer(metricFirstPreferences),
 		core.EventApplicationFirstSent:  s.incrementer(metricFirstApplication),
@@ -96,14 +99,14 @@ func (s *statisticsService) incrementer(name string) eventRecorder {
 	}
 }
 
-// failureRecorder counts a failed payment: the day's metric and its stage/reason row, together.
-func (s *statisticsService) failureRecorder(stage, reason string) eventRecorder {
+// failureRecorder counts a failed payment: the day's metric and its stage/reason/code row, together.
+func (s *statisticsService) failureRecorder(stage, reason, code string) eventRecorder {
 	return func(ctx context.Context, at time.Time) (*db.Metric, error) {
 		metric, err := s.repo.Increment(ctx, metricPaymentFailed, at)
 		if err != nil {
 			return nil, err
 		}
-		if err := s.repo.AddFailure(ctx, at, stage, reason); err != nil {
+		if err := s.repo.AddFailure(ctx, at, stage, reason, code); err != nil {
 			return nil, err
 		}
 		return metric, nil
@@ -112,8 +115,18 @@ func (s *statisticsService) failureRecorder(stage, reason string) eventRecorder 
 
 const unknownLabel = "unknown"
 
+var declineCode = regexp.MustCompile(`^-?[0-9]{1,6}$`)
+
+// codeLabel keeps a bank decline code only when it is a short number; anything else is "".
+func codeLabel(v any) string {
+	if s, _ := v.(string); declineCode.MatchString(s) {
+		return s
+	}
+	return ""
+}
+
 var (
-	failureStages  = map[string]bool{"checkout_error": true, "return_failed": true, "pending_timeout": true}
+	failureStages  = map[string]bool{"checkout_error": true, "return_failed": true, "webhook": true, "pending_timeout": true}
 	failureReasons = map[string]bool{"provider_unavailable": true, "provider_error": true, "declined": true, "abandoned": true}
 )
 
@@ -181,7 +194,11 @@ func (s *statisticsService) consume(ctx context.Context, event string, payload m
 		if req.TS != nil {
 			at = req.TS.UTC()
 		}
-		record := s.failureRecorder(failureLabel(payload["stage"], failureStages), failureLabel(payload["reason"], failureReasons))
+		record := s.failureRecorder(failureLabel(payload["stage"], failureStages), failureLabel(payload["reason"], failureReasons), codeLabel(payload["code"]))
+		// A payment the student left is counted apart: not a failure.
+		if payload["reason"] == "abandoned" {
+			record = s.incrementer(metricPaymentAbandoned)
+		}
 		_, err := record(ctx, at)
 		return err
 	}
@@ -250,13 +267,15 @@ func (s *statisticsService) Payments(ctx context.Context, q api.DateRangeQuery) 
 	if err != nil {
 		return nil, internalError("list payment failures", err)
 	}
-	completed, failed := map[string]int64{}, map[string]int64{}
+	completed, failed, abandoned := map[string]int64{}, map[string]int64{}, map[string]int64{}
 	for _, row := range rows {
 		switch row.Name {
 		case metricPaymentCompleted:
 			completed[row.Day.Format(time.DateOnly)] = row.Value
 		case metricPaymentFailed:
 			failed[row.Day.Format(time.DateOnly)] = row.Value
+		case metricPaymentAbandoned:
+			abandoned[row.Day.Format(time.DateOnly)] = row.Value
 		}
 	}
 	result := &api.PaymentsResponse{
@@ -265,27 +284,35 @@ func (s *statisticsService) Payments(ctx context.Context, q api.DateRangeQuery) 
 		Days:     make([]api.PaymentDay, 0, int(to.Sub(from).Hours()/24)+1),
 		ByStage:  []api.PaymentStageCount{},
 		ByReason: []api.PaymentReasonCount{},
+		ByCode:   []api.PaymentCodeCount{},
 	}
 	for day := from; !day.After(to); day = day.AddDate(0, 0, 1) {
 		date := day.Format(time.DateOnly)
 		result.Completed += completed[date]
 		result.Failed += failed[date]
-		result.Days = append(result.Days, api.PaymentDay{Day: date, Completed: completed[date], Failed: failed[date]})
+		result.Abandoned += abandoned[date]
+		result.Days = append(result.Days, api.PaymentDay{Day: date, Completed: completed[date], Failed: failed[date], Abandoned: abandoned[date]})
 	}
 	if total := result.Completed + result.Failed; total > 0 {
 		rate := float64(result.Completed) / float64(total)
 		result.SuccessRate = &rate
 	}
-	stages, reasons := map[string]int64{}, map[string]int64{}
+	stages, reasons, codes := map[string]int64{}, map[string]int64{}, map[string]int64{}
 	for _, f := range failures {
 		stages[f.Stage] += f.Count
 		reasons[f.Reason] += f.Count
+		if f.Code != "" {
+			codes[f.Code] += f.Count
+		}
 	}
 	for stage, n := range stages {
 		result.ByStage = append(result.ByStage, api.PaymentStageCount{Stage: stage, Count: n})
 	}
 	for reason, n := range reasons {
 		result.ByReason = append(result.ByReason, api.PaymentReasonCount{Reason: reason, Count: n})
+	}
+	for code, n := range codes {
+		result.ByCode = append(result.ByCode, api.PaymentCodeCount{Code: code, Count: n})
 	}
 	sort.Slice(result.ByStage, func(i, j int) bool {
 		a, b := result.ByStage[i], result.ByStage[j]
@@ -294,6 +321,10 @@ func (s *statisticsService) Payments(ctx context.Context, q api.DateRangeQuery) 
 	sort.Slice(result.ByReason, func(i, j int) bool {
 		a, b := result.ByReason[i], result.ByReason[j]
 		return a.Count > b.Count || (a.Count == b.Count && a.Reason < b.Reason)
+	})
+	sort.Slice(result.ByCode, func(i, j int) bool {
+		a, b := result.ByCode[i], result.ByCode[j]
+		return a.Count > b.Count || (a.Count == b.Count && a.Code < b.Code)
 	})
 	return result, nil
 }
@@ -374,6 +405,7 @@ func allMetricNames() []string {
 		metricSubscriptionCreated,
 		metricPaymentCompleted,
 		metricPaymentFailed,
+		metricPaymentAbandoned,
 		metricRevenueMillimes,
 		metricFirstCV,
 		metricFirstPreferences,
