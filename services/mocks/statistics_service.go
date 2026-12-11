@@ -15,6 +15,7 @@ type StatisticsService struct {
 	EmailsFunc        func(context.Context, api.DateRangeQuery) (*api.DashboardResponse, *models.ApiError)
 	SubscriptionsFunc func(context.Context, api.DateRangeQuery) (*api.DashboardResponse, *models.ApiError)
 	RevenueFunc       func(context.Context, api.DateRangeQuery) (*api.DashboardResponse, *models.ApiError)
+	PaymentsFunc      func(context.Context, api.DateRangeQuery) (*api.PaymentsResponse, *models.ApiError)
 }
 
 func (m *StatisticsService) RecordEvent(ctx context.Context, req api.EventRequest) (*api.EventResponse, *models.ApiError) {
@@ -43,4 +44,8 @@ func (m *StatisticsService) Subscriptions(ctx context.Context, q api.DateRangeQu
 
 func (m *StatisticsService) Revenue(ctx context.Context, q api.DateRangeQuery) (*api.DashboardResponse, *models.ApiError) {
 	return m.RevenueFunc(ctx, q)
+}
+
+func (m *StatisticsService) Payments(ctx context.Context, q api.DateRangeQuery) (*api.PaymentsResponse, *models.ApiError) {
+	return m.PaymentsFunc(ctx, q)
 }

@@ -70,6 +70,18 @@ func Revenue(svc services.StatisticsService) gin.HandlerFunc {
 	}
 }
 
+// Payments: GET /admin/statistics/payments (admin) completed vs failed payments, failures by stage and reason.
+func Payments(svc services.StatisticsService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		result, apiErr := svc.Payments(c.Request.Context(), dateRange(c))
+		if apiErr != nil {
+			models.FormatError(c, apiErr)
+			return
+		}
+		c.JSON(http.StatusOK, result)
+	}
+}
+
 func RecordEvent(svc services.StatisticsService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req api.EventRequest

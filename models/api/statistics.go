@@ -33,3 +33,30 @@ type DashboardResponse struct {
 	To      string                   `json:"to"`
 	Metrics map[string]MetricSummary `json:"metrics"`
 }
+
+type PaymentDay struct {
+	Day       string `json:"day"`
+	Completed int64  `json:"completed"`
+	Failed    int64  `json:"failed"`
+}
+
+type PaymentStageCount struct {
+	Stage string `json:"stage"`
+	Count int64  `json:"count"`
+}
+
+type PaymentReasonCount struct {
+	Reason string `json:"reason"`
+	Count  int64  `json:"count"`
+}
+
+type PaymentsResponse struct {
+	From        string               `json:"from"`
+	To          string               `json:"to"`
+	Completed   int64                `json:"completed"`
+	Failed      int64                `json:"failed"`
+	SuccessRate *float64             `json:"success_rate"`
+	Days        []PaymentDay         `json:"days"`
+	ByStage     []PaymentStageCount  `json:"by_stage"`
+	ByReason    []PaymentReasonCount `json:"by_reason"`
+}
