@@ -59,11 +59,18 @@ type StatisticsService interface {
 type statisticsService struct {
 	repo   repositories.StatisticsRepository
 	tx     repositories.Transactor
+	attr   repositories.AttributionRepository
 	events map[string]eventRecorder
 }
 
 // Option configures the statistics service.
 type Option func(*statisticsService)
+
+// WithAttribution makes the consumer also follow each student by source (see attribution.go); without it events
+// are only counted globally.
+func WithAttribution(attr repositories.AttributionRepository) Option {
+	return func(s *statisticsService) { s.attr = attr }
+}
 
 // WithTransactor counts an event in one transaction: its id, its metric and, for a payment, its amount go
 // together or not at all, so a delivery that fails half way is counted whole when it comes again.
@@ -206,19 +213,19 @@ func (s *statisticsService) consume(ctx context.Context, event string, payload m
 	if apiErr != nil {
 		return apiErr.Error
 	}
+	at := time.Now().UTC()
+	if req.TS != nil {
+		at = req.TS.UTC()
+	}
 	// A completed payment also counts for what it brought. A payment of 0 (a code that covers the price) adds nothing.
 	if event == core.EventPaymentCompleted {
 		if amount := millimesOf(payload["amount_millimes"]); amount > 0 {
-			at := time.Now()
-			if req.TS != nil {
-				at = *req.TS
-			}
 			if _, err := s.repo.Add(ctx, metricRevenueMillimes, at, amount); err != nil {
 				return err
 			}
 		}
 	}
-	return nil
+	return s.attribute(ctx, event, payload, at)
 }
 
 // millimesOf reads an amount from an event: a JSON number, or an integer when the event did not travel.

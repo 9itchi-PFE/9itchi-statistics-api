@@ -32,6 +32,9 @@ func initializeRoutes(r *gin.Engine, services *services.Services) {
 		adminGroup.GET("/admin/statistics/subscriptions", handlers.Subscriptions(services.Statistics))
 		adminGroup.GET("/admin/statistics/revenue", handlers.Revenue(services.Statistics))
 		adminGroup.GET("/admin/statistics/payments", handlers.Payments(services.Statistics))
+		adminGroup.GET("/admin/statistics/sources", handlers.Sources(services.Attribution))
+		adminGroup.GET("/admin/statistics/funnel", handlers.Funnel(services.Attribution))
+		adminGroup.GET("/admin/statistics/active-subscriptions", handlers.ActiveSubscriptions(services.Attribution))
 		adminGroup.GET("/admin/integrations", handlers.ListIntegrations(services.Integrations))
 		adminGroup.PUT("/admin/integrations/:provider", handlers.UpdateIntegration(services.Integrations))
 		adminGroup.POST("/admin/integrations/:provider/keys", handlers.CreateIntegrationKey(services.Integrations))
@@ -43,6 +46,7 @@ func initializeRoutes(r *gin.Engine, services *services.Services) {
 	internalGroup.Use(InternalAPIKeyMiddleware())
 	{
 		internalGroup.POST("/internal/events", handlers.RecordEvent(services.Statistics))
+		internalGroup.DELETE("/internal/users/:id", handlers.EraseUser(services.Attribution))
 		internalGroup.POST("/internal/integrations/:provider/usage", handlers.RecordIntegrationUsage(services.Integrations))
 		internalGroup.GET("/internal/integrations/:provider/token", handlers.IntegrationToken(services.Integrations))
 	}

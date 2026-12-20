@@ -41,6 +41,34 @@ func TestInternalEventRouteRequiresAPIKey(t *testing.T) {
 	require.Equal(t, http.StatusAccepted, recorder.Code)
 }
 
+func TestAttributionRoutesAreProtected(t *testing.T) {
+	t.Setenv("INTERNAL_API_KEY", "internal-secret")
+	t.Setenv("INTERNAL_API_KEY_REQUIRED", "true")
+	gin.SetMode(gin.TestMode)
+	r := InitializeRouter(&services.Services{Attribution: erasing{}})
+
+	for _, path := range []string{"/admin/statistics/sources", "/admin/statistics/funnel", "/admin/statistics/active-subscriptions"} {
+		recorder := httptest.NewRecorder()
+		r.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, http.StatusUnauthorized, recorder.Code, path)
+	}
+
+	erase := func(key string) int {
+		request := httptest.NewRequest(http.MethodDelete, "/internal/users/11111111-1111-4111-8111-111111111111", nil)
+		request.Header.Set("x-api-key", key)
+		recorder := httptest.NewRecorder()
+		r.ServeHTTP(recorder, request)
+		return recorder.Code
+	}
+	require.Equal(t, http.StatusUnauthorized, erase("wrong"))
+	require.Equal(t, http.StatusNoContent, erase("internal-secret"))
+}
+
+// erasing is an AttributionService that only erases.
+type erasing struct{ services.AttributionService }
+
+func (erasing) Erase(context.Context, string) *models.ApiError { return nil }
+
 func TestPaymentsRouteIsAdminOnly(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	svc := &mocks.StatisticsService{
