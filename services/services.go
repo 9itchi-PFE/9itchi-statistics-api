@@ -20,13 +20,15 @@ var CountedEvents = []string{
 // Services holds service implementations and the peer clients they call.
 type Services struct {
 	Statistics   StatisticsService
+	Attribution  AttributionService
 	Integrations IntegrationService
 	Consumer     core.EventConsumer
 }
 
 func InitServices(config utils.AppConfig, repos *repositories.Repositories) *Services {
 	return &Services{
-		Statistics:   NewStatisticsService(repos.Statistics, WithTransactor(repos.Store)),
+		Statistics:   NewStatisticsService(repos.Statistics, WithTransactor(repos.Store), WithAttribution(repos.Attribution)),
+		Attribution:  NewAttributionService(repos.Attribution),
 		Integrations: NewIntegrationService(repos.Integrations, config),
 		Consumer:     core.NewEventConsumer(config.RabbitMQURL, EventsQueue, CountedEvents),
 	}

@@ -10,6 +10,7 @@ import (
 type Repositories struct {
 	Store        *Store
 	Statistics   StatisticsRepository
+	Attribution  AttributionRepository
 	Integrations IntegrationRepository
 }
 
@@ -25,6 +26,7 @@ func InitRepositories(ctx context.Context, config utils.AppConfig) (*Repositorie
 	return &Repositories{
 		Store:        store,
 		Statistics:   NewStatisticsRepository(store),
+		Attribution:  NewAttributionRepository(store),
 		Integrations: NewIntegrationRepository(store),
 	}, nil
 }
